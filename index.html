@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="theme-color" content="#152d24">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; manifest-src 'self'; worker-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="apple-touch-icon" href="./icon-192.png">
+  <link rel="icon" href="./icon-192.png">
+  <link rel="stylesheet" href="./app.css">
+  <title>客户本</title>
+  <script type="module" src="./app.mjs"></script>
+</head>
+<body>
+  <div class="shell">
+    <header class="header">
+      <div class="wordmark"><img src="./icon-192.png" alt="" width="46" height="46"><h1>客户本</h1></div>
+      <button id="new-customer" type="button" class="on-header" data-action="new" hidden>＋ 新增客户</button>
+    </header>
+    <nav class="navigation" aria-label="主导航" hidden>
+      <button type="button" data-action="go" data-page="customers" aria-current="page">客户</button>
+      <button type="button" data-action="go" data-page="reports">报备</button>
+      <button type="button" data-action="go" data-page="settings">资料与备份</button>
+    </nav>
+    <p id="notice" class="notice" role="status" hidden></p>
+    <main id="content" class="content" aria-busy="true">正在打开客户本…</main>
+  </div>
+  <input id="import-file" type="file" accept=".txt,text/plain" hidden>
+  <input id="backup-file" type="file" accept=".json,application/json" hidden>
+  <dialog id="confirmation" aria-labelledby="dialog-title">
+    <form method="dialog">
+      <h2 id="dialog-title"></h2>
+      <p id="dialog-body"></p>
+      <div class="actions"><button value="cancel">取消</button><button id="dialog-confirm" class="primary" value="confirm"></button></div>
+    </form>
+  </dialog>
+  <dialog id="backup-password-dialog" aria-labelledby="backup-password-title" aria-describedby="backup-password-description">
+    <form id="backup-password-form" method="dialog">
+      <h2 id="backup-password-title"></h2>
+      <p id="backup-password-description" class="muted"></p>
+      <label class="field">备份密码<input name="password" type="password" required autocapitalize="none" spellcheck="false"></label>
+      <label class="field" id="backup-password-repeat">再次输入密码<input name="repeat" type="password" autocomplete="new-password" autocapitalize="none" spellcheck="false"></label>
+      <p id="backup-password-error" class="form-error" role="alert" hidden></p>
+      <div class="actions"><button type="button" id="backup-password-cancel">取消</button><button type="submit" id="backup-password-submit" class="primary"></button></div>
+    </form>
+  </dialog>
+</body>
+</html>
