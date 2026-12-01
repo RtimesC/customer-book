@@ -115,7 +115,7 @@ button:active:not(:disabled) { filter: brightness(.93); }
   gap: .72rem;
 }
 .panel-highlight { border-color: var(--selected); background: var(--soft); }
-.panel-highlight details textarea { background: var(--paper); }
+.panel-highlight textarea { background: var(--paper); }
 .toolbar, .row, .actions, .heading { display: flex; align-items: center; gap: .55rem; }
 .toolbar, .row, .heading { justify-content: space-between; }
 .toolbar, .actions, .heading { flex-wrap: wrap; }
@@ -159,8 +159,6 @@ input[type="checkbox"] { width: 1.26rem; height: 1.26rem; accent-color: var(--ac
 .check { display: flex; gap: .52rem; align-items: center; min-height: 48px; }
 .pick { display: flex; align-items: center; justify-content: space-between; gap: .5rem; width: 100%; min-height: 50px; cursor: pointer; }
 .field { display: grid; gap: .3rem; font-size: .91rem; font-weight: 630; }
-.field-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .65rem .72rem; }
-.full { grid-column: 1 / -1; }
 .list { list-style: none; padding: 0; margin: 0; }
 .list > li { padding: .7rem 0; border-top: 1px solid var(--line); }
 .list > li:first-child { border-top: 0; padding-top: .12rem; }
@@ -180,6 +178,8 @@ input[type="checkbox"] { width: 1.26rem; height: 1.26rem; accent-color: var(--ac
 }
 .report-text { padding: .75rem; min-height: 14rem; background: var(--preview); line-height: 1.5; }
 details summary { min-height: 48px; padding-block: .65rem; color: var(--accent); cursor: pointer; }
+.batch-date { border-top: 1px solid var(--selected); }
+.batch-date form { display: grid; gap: .55rem; }
 .count { font-variant-numeric: tabular-nums; }
 .fixed-actions {
   position: sticky;
@@ -217,5 +217,4 @@ dialog form { display: grid; gap: .72rem; }
 }
 @media (max-width: 355px) {
   .content, .navigation, .header { padding-inline: .72rem; }
-  .field-grid { grid-template-columns: 1fr; }
 }

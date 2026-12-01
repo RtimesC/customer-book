@@ -1,5 +1,5 @@
 import {
-  REPORT_FIELDS, today, emptyState, newCustomer, newReport, reportText, searchKey,
+  today, emptyState, newCustomer, newReport, reportText, searchKey,
   duplicateGroups, parseReports, importReports, mergeCustomers, dateKey, makeBackup,
   readBackup, openStorage, templateFirstLine
 } from "./data.mjs";
@@ -30,7 +30,7 @@ let page = "customers";
 let editId = "";
 let detailId = "";
 let query = "";
-let vipOnly = false;
+let customerFilter = "all";
 let selecting = false;
 const selected = new Set();
 let reportTab = "queue";
@@ -148,8 +148,9 @@ function drawCustomers() {
     '<div class="search-field"><label class="visually-hidden" for="search">搜索客户</label>',
     '<input id="search" type="search" enterkeyhint="search" placeholder="搜微信名、意向或备注" autocomplete="off" value="' + escape(query) + '"></div>',
     '<div class="toolbar"><div class="tabs" role="group" aria-label="筛选客户">',
-    button("全部", "filter-all", 'aria-pressed="' + !vipOnly + '"'),
-    button("VIP", "filter-vip", 'aria-pressed="' + vipOnly + '"'),
+    button("全部", "filter-customers", 'data-filter="all" aria-pressed="' + (customerFilter === "all") + '"'),
+    button("VIP", "filter-customers", 'data-filter="vip" aria-pressed="' + (customerFilter === "vip") + '"'),
+    button("普通", "filter-customers", 'data-filter="regular" aria-pressed="' + (customerFilter === "regular") + '"'),
     '</div>', button(selecting ? "取消多选" : "多选报备", "toggle-selection", state.customers.length ? "" : "disabled"),
     '</div>',
     selecting ? '<div class="toolbar">' +
@@ -161,10 +162,14 @@ function drawCustomers() {
   drawCustomerRows();
 }
 
+function matchesCustomerFilter(customer) {
+  return customerFilter === "all" || customer.vip === (customerFilter === "vip");
+}
+
 function visibleCustomers() {
   const term = searchKey(query);
   return state.customers.filter((customer) =>
-    (!vipOnly || customer.vip) &&
+    matchesCustomerFilter(customer) &&
     [customer.nickname, customer.intent, customer.note].some((value) => searchKey(value).includes(term))
   );
 }
@@ -243,23 +248,21 @@ function historyList(reports) {
 }
 
 function reportBatch(book, report) {
-  if (!report?.batchId) return null;
-  const members = book.reports.filter((entry) => entry.batchId === report.batchId);
-  if (members.length < 2) return null;
+  if (!report) return null;
+  const members = report.batchId ? book.reports.filter((entry) => entry.batchId === report.batchId) : [report];
   const position = members.findIndex(({ id }) => id === report.id);
   const start = Math.floor(position / REPORTS_PER_BATCH) * REPORTS_PER_BATCH;
   const end = Math.min(start + REPORTS_PER_BATCH, members.length);
   const pending = members.slice(start, end).filter((entry) => entry.status === "draft");
-  return { members, position, start, end, pending };
+  return { members, start, end, pending };
 }
 
 function adjacentBatchIndex(book, batch, direction, pendingOnly = false) {
-  const positions = new Map(book.queue.map((id, index) => [id, index]));
-  const stride = direction * REPORTS_PER_BATCH;
-  for (let start = batch.start + stride; start >= 0 && start < batch.members.length; start += stride) {
-    const available = batch.members.slice(start, start + REPORTS_PER_BATCH).filter(({ id }) => positions.has(id));
-    const target = available.find((report) => report.status === "draft") ?? (pendingOnly ? undefined : available[0]);
-    if (target) return positions.get(target.id);
+  const currentIds = new Set(batch.members.slice(batch.start, batch.end).map(({ id }) => id));
+  const byId = new Map(book.reports.map((report) => [report.id, report]));
+  for (let index = book.current + direction; index >= 0 && index < book.queue.length; index += direction) {
+    const report = byId.get(book.queue[index]);
+    if (report && !currentIds.has(report.id) && (!pendingOnly || report.status === "draft")) return index;
   }
   return -1;
 }
@@ -268,24 +271,34 @@ function batchText(reports) {
   return reports.map(reportText).join("\n\n──────────\n\n");
 }
 
+function dateInputValue(date) {
+  const match = date.match(/^(\d{4})(?:年|-)(\d{1,2})(?:月|-)(\d{1,2})[日号]?$/u);
+  return match ? [match[1], match[2].padStart(2, "0"), match[3].padStart(2, "0")].join("-") : "";
+}
+
 function batchPanel(report, batch) {
-  if (!batch) return "";
   const { members, start, end, pending } = batch;
   const current = start / REPORTS_PER_BATCH + 1;
   const total = Math.ceil(members.length / REPORTS_PER_BATCH);
-  return '<section class="panel panel-highlight" aria-label="分批报备"><div class="toolbar"><h2>第 ' + current +
-    ' 批 / 共 ' + total + ' 批</h2>' +
+  const hasPrevious = adjacentBatchIndex(state, batch, -1) >= 0;
+  const hasNext = adjacentBatchIndex(state, batch, 1) >= 0;
+  const firstPending = members.find((entry) => entry.status === "draft");
+  return '<section class="panel panel-highlight" aria-label="分批报备"><h2>第 ' + current +
+    ' 批 / 共 ' + total + ' 批</h2><p class="muted count">第 ' + (start + 1) + '–' + end + ' 位 · ' +
+    (pending.length ? numberText(pending.length, "条待报备") : "本批已报备") + '</p>' +
     (pending.length ? button("复制本批 " + numberText(pending.length, "条"), "copy-batch",
       'class="primary" data-count="' + pending.length + '"') : "") +
-    '</div><p class="muted count">第 ' + (start + 1) + '–' + end + ' 位 · ' +
-    (pending.length ? numberText(pending.length, "条待报备") : "本批已报备") + '</p>' +
-    (pending.length ? '<details><summary>预览本批内容</summary><textarea id="batch-preview" class="report-text" rows="10" readonly aria-label="本批报备内容">' +
-      escape(batchText(pending)) + '</textarea></details>' : "") +
-    '<div class="toolbar"><div class="tabs">' +
-    button("上一批", "previous-batch", adjacentBatchIndex(state, batch, -1) < 0 ? "disabled" : "") +
-    button("下一批", "next-batch", adjacentBatchIndex(state, batch, 1) < 0 ? "disabled" : "") +
-    '</div>' + (pending.length ? button("本批已发，标记报备", "mark-batch-sent", onId(report.id)) : "") +
-    '</div></section>';
+    (pending.length ? button("本批已发，标记报备", "mark-batch-sent", onId(report.id)) +
+      '<label id="batch-copy-fallback" class="field" hidden>本批报备内容<textarea id="batch-preview" class="report-text" rows="10" readonly>' +
+      escape(batchText(pending)) + '</textarea></label>' : "") +
+    (hasPrevious || hasNext ? '<div class="toolbar">' +
+      button("上一批", "previous-batch", hasPrevious ? "" : "disabled") +
+      button("下一批", "next-batch", hasNext ? "" : "disabled") + '</div>' : "") +
+    (firstPending ? '<details class="batch-date"><summary>统一改报备日期</summary>' +
+      '<form id="batch-date-form" ' + onId(report.id) + '>' +
+      field("报备日期", "reportDate", dateInputValue(firstPending.reportDate), 'type="date" required') +
+      '<button type="submit">应用到本次待报备</button></form></details>' : "") +
+    '</section>';
 }
 
 function drawReports() {
@@ -305,30 +318,7 @@ function drawReports() {
       button("查看客户", "go", 'data-page="customers" class="primary"') + '</section>');
     return;
   }
-  const isSent = report.status === "sent";
-  const controls = REPORT_FIELDS.filter(([key]) => key !== "nickname").map(([key, label], index) =>
-    field(label, key, report[key],
-      'data-report-field data-report-id="' + escape(report.id) + '" ' + (isSent ? "readonly" : ""),
-      index === 0 ? "full" : "")
-  ).join("");
-  const pendingCount = state.queue.reduce((total, id) =>
-    total + Number(state.reports.some((item) => item.id === id && item.status === "draft")), 0);
-  const batch = reportBatch(state, report);
-  content.insertAdjacentHTML("beforeend", [
-    batchPanel(report, batch),
-    '<section class="panel"><div class="heading"><h2>' + escape(report.nickname) + '</h2>' +
-      '<p class="muted count">第 ' + ((batch?.position ?? state.current) + 1) + ' 位 / 共 ' +
-      (batch?.members.length ?? state.queue.length) + ' 位</p></div>',
-    '<p class="muted">' + (isSent ? "已报备" : "待报备") + ' · 队列剩余 ' + numberText(pendingCount, "位") + '</p>',
-    '<div class="field-grid">' + controls + '</div>',
-    '<label class="field">发到群里的内容<textarea id="report-preview" class="report-text" rows="10" readonly>' +
-      escape(reportText(report)) + '</textarea></label></section>',
-    '<div class="actions fixed-actions">',
-    button("上一位", "previous-report", (state.current === 0 ? "disabled" : "")),
-    button("下一位", "next-report", (state.current + 1 === state.queue.length ? "disabled" : "")),
-    button("复制这条", "copy", 'class="primary"'), '</div>',
-    button(isSent ? "已标记报备" : "已发微信，标记报备", "mark-sent", onId(report.id) + (isSent ? " disabled" : ""))
-  ].join(""));
+  content.insertAdjacentHTML("beforeend", batchPanel(report, reportBatch(state, report)));
 }
 
 function drawDetail() {
@@ -338,9 +328,9 @@ function drawDetail() {
     return;
   }
   content.innerHTML = '<section class="panel"><h2>' + escape(report.nickname) + '</h2><p class="muted">' +
-    statusName(report.status) + '</p><label class="field">报备原文<textarea id="report-preview" class="report-text" rows="10" readonly>' +
+    statusName(report.status) + '</p><label class="field">报备原文<textarea class="report-text" rows="10" readonly>' +
     escape(reportText(report)) + '</textarea></label><div class="actions">' +
-    button("返回报备", "go", 'data-page="reports"') + button("复制这条", "copy", 'class="primary"') + '</div></section>';
+    button("返回报备", "go", 'data-page="reports"') + '</div></section>';
 }
 
 function drawSettings() {
@@ -369,21 +359,26 @@ function drawSettings() {
 }
 
 async function createReports(ids) {
-  await write((draft) => {
+  const alreadyQueued = await write((draft) => {
     const chosen = new Set(ids);
     const customers = draft.customers.filter(({ id }) => chosen.has(id));
     if (customers.length !== chosen.size) throw new Error("客户列表已变化，请重新选择。");
-    const batchId = customers.length > 1 ? crypto.randomUUID() : "";
-    const added = customers.map((customer) => newReport(customer, draft, batchId));
-    const existing = draft.queue.filter((id) => draft.reports.some((r) => r.id === id && r.status === "draft"));
+    const pending = new Map(draft.reports.filter((report) => report.status === "draft").map((report) => [report.id, report]));
+    const existing = draft.queue.filter((id) => pending.has(id));
+    const queued = new Set(existing.map((id) => pending.get(id).customerId));
+    const toAdd = customers.filter(({ id }) => !queued.has(id));
+    const batchId = toAdd.length > 1 ? crypto.randomUUID() : "";
+    const added = toAdd.map((customer) => newReport(customer, draft, batchId));
     draft.reports.push(...added);
     draft.queue = [...existing, ...added.map(({ id }) => id)];
-    draft.current = existing.length;
+    draft.current = added.length ? existing.length : Math.max(0, existing.findIndex((id) => chosen.has(pending.get(id).customerId)));
+    return customers.length - added.length;
   });
   selected.clear();
   selecting = false;
   reportTab = "queue";
   navigate("reports");
+  if (alreadyQueued) message(numberText(alreadyQueued, "位客户已有待报备，已沿用队列中的记录。"));
 }
 
 function collectCustomer(form) {
@@ -411,15 +406,15 @@ async function saveCustomer(form, id) {
   });
 }
 
-async function copy(previewId, successMessage) {
-  const preview = byId(previewId);
+async function copyBatch(count) {
+  const preview = byId("batch-preview");
   if (!preview) return;
+  const successMessage = "已复制 " + numberText(count, "条报备") + "，可以到微信粘贴。";
   try {
     await navigator.clipboard.writeText(preview.value);
     message(successMessage);
   } catch {
-    const details = preview.closest("details");
-    if (details) details.open = true;
+    byId("batch-copy-fallback").hidden = false;
     preview.focus();
     preview.select();
     let copied = false;
@@ -492,7 +487,7 @@ async function restoreFile(file) {
   await write((draft) => Object.assign(draft, next));
   selected.clear();
   selecting = false;
-  vipOnly = false;
+  customerFilter = "all";
   query = "";
   navigate("settings");
   message("备份已恢复。");
@@ -504,24 +499,6 @@ content.addEventListener("input", (event) => {
     query = input.value;
     drawCustomerRows();
   }
-  if (!input.hasAttribute("data-report-field") || input.readOnly) return;
-  const id = input.dataset.reportId;
-  const name = input.name;
-  const value = input.value;
-  const saved = state.reports.find((entry) => entry.id === id);
-  if (!saved) return;
-  const edited = Object.fromEntries([...content.querySelectorAll("[data-report-field]")].map((field) => [field.name, field.value]));
-  const updated = { ...saved, ...edited };
-  byId("report-preview").value = reportText(updated);
-  const batchPreview = byId("batch-preview");
-  if (batchPreview) {
-    const reports = reportBatch(state, saved)?.pending ?? [];
-    batchPreview.value = batchText(reports.map((report) => report.id === id ? updated : report));
-  }
-  write((draft) => {
-    const report = draft.reports.find((entry) => entry.id === id);
-    if (report?.status === "draft") report[name] = value;
-  }).catch(() => message("这次修改未能保存。请检查手机存储，再编辑一次。", true));
 });
 
 content.addEventListener("change", (event) => {
@@ -541,7 +518,7 @@ content.addEventListener("submit", (event) => {
       await saveCustomer(form, editId);
       if (wasNew) {
         query = "";
-        vipOnly = false;
+        customerFilter = "all";
       }
       navigate("customers");
       message("客户资料已保存。");
@@ -555,6 +532,22 @@ content.addEventListener("submit", (event) => {
       });
       message("模板已保存，新生成的报备会采用这个模板。");
     });
+  } else if (form.id === "batch-date-form") {
+    run(async () => {
+      const anchorId = form.dataset.id;
+      const [year, month, day] = new FormData(form).get("reportDate").split("-");
+      const reportDate = year + "年" + Number(month) + "月" + Number(day) + "日";
+      const updated = await write((draft) => {
+        const anchor = draft.reports.find(({ id }) => id === anchorId);
+        const batch = reportBatch(draft, anchor);
+        if (!batch) return 0;
+        const pending = batch.members.filter((report) => report.status === "draft");
+        for (const report of pending) report.reportDate = reportDate;
+        return pending.length;
+      });
+      render();
+      message("已将 " + numberText(updated, "条待报备的日期改为") + " " + reportDate + "。");
+    });
   }
 });
 
@@ -562,8 +555,13 @@ const routes = {
   go: (target) => navigate(target.dataset.page),
   new: () => { editId = ""; navigate("edit"); },
   edit: (target) => { editId = target.dataset.id; navigate("edit"); },
-  "filter-all": () => { vipOnly = false; render(); },
-  "filter-vip": () => { vipOnly = true; render(); },
+  "filter-customers": (target) => {
+    customerFilter = target.dataset.filter;
+    for (const customer of state.customers) {
+      if (!matchesCustomerFilter(customer)) selected.delete(customer.id);
+    }
+    render();
+  },
   "toggle-selection": () => {
     selecting = !selecting;
     if (!selecting) selected.clear();
@@ -591,12 +589,9 @@ const routes = {
     reportTab = "history";
     navigate("detail");
   },
-  "previous-report": () => step(-1),
-  "next-report": () => step(1),
   "previous-batch": () => stepBatch(-1),
   "next-batch": () => stepBatch(1),
-  copy: () => copy("report-preview", "已复制，可以到微信粘贴。"),
-  "copy-batch": (target) => copy("batch-preview", "已复制 " + numberText(target.dataset.count, "条报备") + "，可以到微信粘贴。"),
+  "copy-batch": (target) => copyBatch(target.dataset.count),
   "mark-batch-sent": (target) => run(async () => {
     const anchorId = target.dataset.id;
     const anchor = state.reports.find(({ id }) => id === anchorId);
@@ -622,17 +617,6 @@ const routes = {
     render();
     message("已将 " + numberText(marked, "条报备") + "记入历史。");
   }),
-  "mark-sent": (target) => run(async () => {
-    await write((draft) => {
-      const report = draft.reports.find((entry) => entry.id === target.dataset.id);
-      if (report?.status === "draft") {
-        report.status = "sent";
-        report.sentAt = new Date().toISOString();
-      }
-    });
-    render();
-    message("已记入报备历史。");
-  }),
   "pick-txt": () => byId("import-file").click(),
   "pick-backup": () => byId("backup-file").click(),
   backup: () => run(downloadBackup),
@@ -648,16 +632,6 @@ const routes = {
     message("客户资料已合并，每次报备均已保留。");
   })
 };
-
-function step(amount) {
-  run(async () => {
-    await write((draft) => {
-      draft.current = Math.max(0, Math.min(draft.queue.length - 1, draft.current + amount));
-    });
-    message();
-    render();
-  });
-}
 
 document.addEventListener("click", (event) => {
   const target = event.target.closest("[data-action]");
