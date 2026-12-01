@@ -22,6 +22,7 @@ const field = (label, name, value, options = "", layout = "") =>
   '<label class="field ' + layout + '">' + escape(label) +
   '<input name="' + name + '" value="' + escape(value) + '" ' + options + '></label>';
 const numberText = (count, unit) => String(count) + " " + unit;
+const REPORTS_PER_BATCH = 30;
 
 let storage;
 let state = emptyState();
@@ -241,24 +242,50 @@ function historyList(reports) {
   ).join("") + '</ul>';
 }
 
-function pendingBatch(batchId) {
-  const batch = batchId ? state.reports.filter((report) => report.batchId === batchId) : [];
-  return batch.length > 1 ? batch.filter((report) => report.status === "draft") : [];
+function reportBatch(book, report) {
+  if (!report?.batchId) return null;
+  const members = book.reports.filter((entry) => entry.batchId === report.batchId);
+  if (members.length < 2) return null;
+  const position = members.findIndex(({ id }) => id === report.id);
+  const start = Math.floor(position / REPORTS_PER_BATCH) * REPORTS_PER_BATCH;
+  const end = Math.min(start + REPORTS_PER_BATCH, members.length);
+  const pending = members.slice(start, end).filter((entry) => entry.status === "draft");
+  return { members, position, start, end, pending };
+}
+
+function adjacentBatchIndex(book, batch, direction, pendingOnly = false) {
+  const positions = new Map(book.queue.map((id, index) => [id, index]));
+  const stride = direction * REPORTS_PER_BATCH;
+  for (let start = batch.start + stride; start >= 0 && start < batch.members.length; start += stride) {
+    const available = batch.members.slice(start, start + REPORTS_PER_BATCH).filter(({ id }) => positions.has(id));
+    const target = available.find((report) => report.status === "draft") ?? (pendingOnly ? undefined : available[0]);
+    if (target) return positions.get(target.id);
+  }
+  return -1;
 }
 
 function batchText(reports) {
   return reports.map(reportText).join("\n\n──────────\n\n");
 }
 
-function batchPanel(report) {
-  const reports = pendingBatch(report.batchId);
-  if (!reports.length) return "";
-  return '<section class="panel panel-highlight" aria-label="整批报备"><div class="toolbar"><h2>本批待报备 ' +
-    numberText(reports.length, "条") + '</h2>' +
-    button("整批复制", "copy-batch", 'class="primary" data-count="' + reports.length + '"') +
-    '</div><details><summary>预览整批内容</summary><textarea id="batch-preview" class="report-text" rows="10" readonly aria-label="整批报备内容">' +
-    escape(batchText(reports)) + '</textarea></details><div class="actions">' +
-    button("整批标记已报备", "mark-batch-sent", onId(report.batchId)) + '</div></section>';
+function batchPanel(report, batch) {
+  if (!batch) return "";
+  const { members, start, end, pending } = batch;
+  const current = start / REPORTS_PER_BATCH + 1;
+  const total = Math.ceil(members.length / REPORTS_PER_BATCH);
+  return '<section class="panel panel-highlight" aria-label="分批报备"><div class="toolbar"><h2>第 ' + current +
+    ' 批 / 共 ' + total + ' 批</h2>' +
+    (pending.length ? button("复制本批 " + numberText(pending.length, "条"), "copy-batch",
+      'class="primary" data-count="' + pending.length + '"') : "") +
+    '</div><p class="muted count">第 ' + (start + 1) + '–' + end + ' 位 · ' +
+    (pending.length ? numberText(pending.length, "条待报备") : "本批已报备") + '</p>' +
+    (pending.length ? '<details><summary>预览本批内容</summary><textarea id="batch-preview" class="report-text" rows="10" readonly aria-label="本批报备内容">' +
+      escape(batchText(pending)) + '</textarea></details>' : "") +
+    '<div class="toolbar"><div class="tabs">' +
+    button("上一批", "previous-batch", adjacentBatchIndex(state, batch, -1) < 0 ? "disabled" : "") +
+    button("下一批", "next-batch", adjacentBatchIndex(state, batch, 1) < 0 ? "disabled" : "") +
+    '</div>' + (pending.length ? button("本批已发，标记报备", "mark-batch-sent", onId(report.id)) : "") +
+    '</div></section>';
 }
 
 function drawReports() {
@@ -286,10 +313,12 @@ function drawReports() {
   ).join("");
   const pendingCount = state.queue.reduce((total, id) =>
     total + Number(state.reports.some((item) => item.id === id && item.status === "draft")), 0);
+  const batch = reportBatch(state, report);
   content.insertAdjacentHTML("beforeend", [
-    batchPanel(report),
+    batchPanel(report, batch),
     '<section class="panel"><div class="heading"><h2>' + escape(report.nickname) + '</h2>' +
-      '<p class="muted count">第 ' + (state.current + 1) + ' 位 / 共 ' + state.queue.length + ' 位</p></div>',
+      '<p class="muted count">第 ' + ((batch?.position ?? state.current) + 1) + ' 位 / 共 ' +
+      (batch?.members.length ?? state.queue.length) + ' 位</p></div>',
     '<p class="muted">' + (isSent ? "已报备" : "待报备") + ' · 队列剩余 ' + numberText(pendingCount, "位") + '</p>',
     '<div class="field-grid">' + controls + '</div>',
     '<label class="field">发到群里的内容<textarea id="report-preview" class="report-text" rows="10" readonly>' +
@@ -341,12 +370,11 @@ function drawSettings() {
 
 async function createReports(ids) {
   await write((draft) => {
-    const batchId = ids.length > 1 ? crypto.randomUUID() : "";
-    const added = ids.map((id) => {
-      const customer = draft.customers.find((entry) => entry.id === id);
-      if (!customer) throw new Error("客户列表已变化，请重新选择。");
-      return newReport(customer, draft, batchId);
-    });
+    const chosen = new Set(ids);
+    const customers = draft.customers.filter(({ id }) => chosen.has(id));
+    if (customers.length !== chosen.size) throw new Error("客户列表已变化，请重新选择。");
+    const batchId = customers.length > 1 ? crypto.randomUUID() : "";
+    const added = customers.map((customer) => newReport(customer, draft, batchId));
     const existing = draft.queue.filter((id) => draft.reports.some((r) => r.id === id && r.status === "draft"));
     draft.reports.push(...added);
     draft.queue = [...existing, ...added.map(({ id }) => id)];
@@ -487,7 +515,7 @@ content.addEventListener("input", (event) => {
   byId("report-preview").value = reportText(updated);
   const batchPreview = byId("batch-preview");
   if (batchPreview) {
-    const reports = pendingBatch(saved.batchId);
+    const reports = reportBatch(state, saved)?.pending ?? [];
     batchPreview.value = batchText(reports.map((report) => report.id === id ? updated : report));
   }
   write((draft) => {
@@ -565,13 +593,17 @@ const routes = {
   },
   "previous-report": () => step(-1),
   "next-report": () => step(1),
+  "previous-batch": () => stepBatch(-1),
+  "next-batch": () => stepBatch(1),
   copy: () => copy("report-preview", "已复制，可以到微信粘贴。"),
   "copy-batch": (target) => copy("batch-preview", "已复制 " + numberText(target.dataset.count, "条报备") + "，可以到微信粘贴。"),
   "mark-batch-sent": (target) => run(async () => {
-    const ids = new Set(pendingBatch(target.dataset.id).map(({ id }) => id));
+    const anchorId = target.dataset.id;
+    const anchor = state.reports.find(({ id }) => id === anchorId);
+    const ids = new Set(reportBatch(state, anchor)?.pending.map(({ id }) => id));
     if (!ids.size) return;
     const count = numberText(ids.size, "条报备");
-    const approved = await ask("整批标记已报备", "确认这 " + count + "都已发到微信？", "确认已发送");
+    const approved = await ask("标记本批已报备", "确认本批这 " + count + "都已发到微信？", "确认已发送");
     if (!approved) return;
     const marked = await write((draft) => {
       const sentAt = new Date().toISOString();
@@ -579,6 +611,11 @@ const routes = {
       for (const report of reports) {
         report.status = "sent";
         report.sentAt = sentAt;
+      }
+      const batch = reportBatch(draft, draft.reports.find(({ id }) => id === anchorId));
+      if (batch) {
+        const next = adjacentBatchIndex(draft, batch, 1, true);
+        if (next >= 0) draft.current = next;
       }
       return reports.length;
     });
@@ -627,6 +664,20 @@ document.addEventListener("click", (event) => {
   if (!target || target.disabled || !storage || busy) return;
   routes[target.dataset.action]?.(target);
 });
+
+function stepBatch(direction) {
+  run(async () => {
+    await write((draft) => {
+      const report = draft.reports.find(({ id }) => id === draft.queue[draft.current]);
+      const batch = reportBatch(draft, report);
+      if (!batch) return;
+      const next = adjacentBatchIndex(draft, batch, direction);
+      if (next >= 0) draft.current = next;
+    });
+    message();
+    render();
+  });
+}
 
 for (const [id, handler] of [["import-file", importFile], ["backup-file", restoreFile]]) {
   byId(id).addEventListener("change", (event) => {
