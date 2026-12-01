@@ -1,7 +1,7 @@
 import {
   REPORT_FIELDS, today, emptyState, newCustomer, newReport, reportText, searchKey,
   duplicateGroups, parseReports, importReports, mergeCustomers, dateKey, makeBackup,
-  readBackup, openStorage
+  readBackup, openStorage, templateFirstLine
 } from "./data.mjs";
 import {
   BackupUnlockError, validateBackupPassword, encryptBackup, readEncryptedEnvelope, decryptBackup
@@ -331,7 +331,7 @@ function drawSettings() {
     '<p class="muted">' + (groups.length ? "确认是同一人后再合并。合并会保留每次报备。" : "当前没有同名客户。") + '</p>',
     groups.length ? '<ul class="list">' + duplicateRows.join("") + '</ul>' : "", '</section>',
     '<form class="panel" id="template-form"><h2>报备模板</h2>',
-    field("第一行", "first", state.template[0], "maxlength=160"),
+    field("第一行", "first", templateFirstLine(state.template[0]), "maxlength=160"),
     field("报备标题", "heading", state.template[1], "maxlength=160"),
     field("默认事由", "reason", state.defaults.reason, "maxlength=160"),
     field("默认工作请求", "request", state.defaults.request, "maxlength=160"),
@@ -522,7 +522,7 @@ content.addEventListener("submit", (event) => {
     run(async () => {
       const fields = new FormData(form);
       await write((draft) => {
-        draft.template = [fields.get("first").trim(), fields.get("heading").trim()];
+        draft.template = [templateFirstLine(fields.get("first").trim()), fields.get("heading").trim()];
         draft.defaults = { reason: fields.get("reason").trim(), request: fields.get("request").trim() };
       });
       message("模板已保存，新生成的报备会采用这个模板。");

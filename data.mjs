@@ -4,6 +4,11 @@ export const REPORT_FIELDS = [
 ];
 
 const DEFAULT_TEMPLATE = ["", "【门店】电销备忘录"];
+const isSenderLine = (line) => /^[·•]\s*A\s+\S/iu.test(line.trim());
+
+export function templateFirstLine(line) {
+  return isSenderLine(line) ? "" : line;
+}
 
 export function emptyState() {
   return {
@@ -33,15 +38,19 @@ export function newReport(customer, state, batchId = "") {
   return {
     id: crypto.randomUUID(), customerId: customer.id, nickname: customer.nickname,
     reason: state.defaults.reason, visit: "", intent: customer.intent, request: state.defaults.request,
-    reportDate: today(), template: [...state.template], status: "draft", sentAt: "", importKey: "", rawText: "",
+    reportDate: today(), template: [templateFirstLine(state.template[0]), state.template[1]],
+    status: "draft", sentAt: "", importKey: "", rawText: "",
     ...(batchId ? { batchId } : {})
   };
 }
 
 export function reportText(report) {
-  if (report.rawText) return report.rawText;
+  if (report.rawText) {
+    const lines = report.rawText.trimStart().split(/\r?\n/);
+    return isSenderLine(lines[0]) ? lines.slice(1).join("\n").trimStart() : report.rawText;
+  }
   const items = [
-    report.template[0], "", report.template[1],
+    templateFirstLine(report.template[0]), "", report.template[1],
     "事由：" + report.reason, "微信名：" + report.nickname, "来店时间：" + report.visit,
     "客户意向：" + report.intent, "工作请求：" + report.request, "", "报备时间：" + report.reportDate
   ];
@@ -94,9 +103,18 @@ export function parseReports(text) {
     if (key === "reason") {
       finish(index + 1);
       const headings = headers.slice(-2);
-      start = headings.length === 2 ? headings[0].index : index;
+      const title = headings.at(-1);
+      if (title && /^【[^】]+】/u.test(title.line) &&
+          (headings.length === 1 || headers.some(({ line }) => isSenderLine(line)))) {
+        start = title.index;
+        template = ["", title.line];
+      } else {
+        start = headings.length === 2 ? headings[0].index : index;
+        template = headings.length === 2
+          ? [templateFirstLine(headings[0].line), headings[1].line]
+          : [...DEFAULT_TEMPLATE];
+      }
       end = index;
-      template = headings.length === 2 ? headings.map(({ line }) => line) : [...DEFAULT_TEMPLATE];
       headers.length = 0;
       record = { reason: match[2] };
       continue;

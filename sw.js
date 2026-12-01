@@ -1,4 +1,4 @@
-const CACHE = "customer-book-shell-v3-" + self.registration.scope;
+const CACHE = "customer-book-shell-v4-" + self.registration.scope;
 const ASSETS = [
   "./", "./index.html", "./app.css", "./app.mjs", "./data.mjs", "./backup.mjs",
   "./manifest.webmanifest", "./icon-192.png", "./icon-512.png"
